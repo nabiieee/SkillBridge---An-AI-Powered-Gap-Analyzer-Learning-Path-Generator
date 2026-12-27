@@ -1,0 +1,5 @@
+{
+  "mssql.intelliSense.enableIntelliSense": false,
+  "mssql.intelliSense.enableErrorChecking": false,
+  "mssql.sqlLanguage.diagnostics.enabled": false
+}

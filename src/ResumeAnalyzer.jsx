@@ -13,16 +13,19 @@ function Icon({ children, className = "w-5 h-5" }) {
   );
 }
 
-export default function ResumeAnalyzer({ dark, onClose }) {
+export default function ResumeAnalyzer({ dark, onClose, onAnalysisComplete, initialResume }) {
   const inputRef = useRef(null);
+  const autoRunRef = useRef(false);
   const [file, setFile] = useState(null);
-  const [targetRole, setTargetRole] = useState("");
+  const [targetRole, setTargetRole] = useState(initialResume?.targetRole || "");
   const [jobDescription, setJobDescription] = useState("");
   const [dragging, setDragging] = useState(false);
-  const [stage, setStage] = useState("upload");
-  const [status, setStatus] = useState("");
+  const [stage, setStage] = useState(initialResume?.text ? "processing" : "upload");
+  const [status, setStatus] = useState(initialResume?.text ? "Analyzing your built resume" : "");
   const [error, setError] = useState("");
   const [result, setResult] = useState(null);
+  const [savedToAccount, setSavedToAccount] = useState(false);
+  const [saveError, setSaveError] = useState("");
 
   const panel = dark ? "bg-[#0f1628] border-[#243254] text-[#e8eaf2]" : "bg-white border-[#dfe3ee] text-[#111827]";
   const subtle = dark ? "bg-[#0a1020] border-[#1e2a4a]" : "bg-[#f7f8fc] border-[#e4e7ef]";
@@ -39,6 +42,50 @@ export default function ResumeAnalyzer({ dark, onClose }) {
       window.removeEventListener("keydown", handleKeyDown);
     };
   }, [onClose]);
+
+  useEffect(() => {
+    if (!initialResume?.text || autoRunRef.current) return;
+    autoRunRef.current = true;
+    (async () => {
+      try {
+        setError("");
+        setStage("processing");
+        setStatus("Mapping skills from your built resume");
+        const roleOverride = TARGET_ROLES.includes(initialResume.targetRole)
+          ? initialResume.targetRole
+          : "";
+        const analysis = await analyzeResume(
+          initialResume.text,
+          roleOverride,
+          initialResume.fileName || "built_resume.txt",
+        );
+        const fullResult = { ...analysis, jobMatch: null };
+        setSaveError("");
+        setSavedToAccount(false);
+        if (onAnalysisComplete) {
+          try {
+            await onAnalysisComplete({
+              ...fullResult,
+              resumeText: initialResume.text,
+              fileName: initialResume.fileName || "built_resume.txt",
+            });
+            setSavedToAccount(true);
+          } catch (persistError) {
+            setSaveError(
+              persistError instanceof Error
+                ? persistError.message
+                : "Could not save this report to your account.",
+            );
+          }
+        }
+        setResult(fullResult);
+        setStage("results");
+      } catch (analysisError) {
+        setError(analysisError instanceof Error ? analysisError.message : "Resume analysis failed.");
+        setStage("upload");
+      }
+    })();
+  }, [initialResume, onAnalysisComplete]);
 
   function selectFile(nextFile) {
     setError("");
@@ -75,7 +122,22 @@ export default function ResumeAnalyzer({ dark, onClose }) {
       const jobMatch = jobDescription.trim()
         ? matchJobDescription(resumeText, jobDescription, targetRole)
         : null;
-      setResult({ ...analysis, jobMatch });
+      const fullResult = { ...analysis, jobMatch };
+      setSaveError("");
+      setSavedToAccount(false);
+      if (onAnalysisComplete) {
+        try {
+          await onAnalysisComplete({ ...fullResult, resumeText, fileName: file.name });
+          setSavedToAccount(true);
+        } catch (persistError) {
+          setSaveError(
+            persistError instanceof Error
+              ? persistError.message
+              : "Could not save this report to your account.",
+          );
+        }
+      }
+      setResult(fullResult);
       setStage("results");
     } catch (analysisError) {
       setError(analysisError instanceof Error ? analysisError.message : "Resume analysis failed. Please try again.");
@@ -218,7 +280,11 @@ export default function ResumeAnalyzer({ dark, onClose }) {
                   >
                     Analyze my skills
                   </button>
-                  <p className={`mt-3 text-center text-[11px] leading-relaxed ${muted}`}>In prototype mode, your file is processed in this browser and is not uploaded or stored.</p>
+                  <p className={`mt-3 text-center text-[11px] leading-relaxed ${muted}`}>
+                    {import.meta.env.VITE_RESUME_ANALYZER_URL
+                      ? "Resume text is sent to the configured analysis service. SkillBridge saves only the target role, match score, missing skills, and summary—not the resume text or contact details."
+                      : "Analysis runs in this browser. The source file and extracted resume text are not saved."}
+                  </p>
                 </div>
               </aside>
             </div>
@@ -246,7 +312,14 @@ export default function ResumeAnalyzer({ dark, onClose }) {
             <div className="p-5 sm:p-8">
               <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-5 mb-8">
                 <div>
-                  <div className="font-mono text-xs text-emerald-400 tracking-widest mb-2">ANALYSIS COMPLETE</div>
+                  <div className="flex flex-wrap items-center gap-2.5 mb-2">
+                    <div className="font-mono text-xs text-emerald-400 tracking-widest">ANALYSIS COMPLETE</div>
+                    {savedToAccount && (
+                      <span className="font-mono text-[10px] px-2.5 py-0.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 text-emerald-400">
+                        ✓ Saved to your dashboard
+                      </span>
+                    )}
+                  </div>
                   <h3 className="font-display text-3xl sm:text-4xl font-700">Your path to {result.targetRole}</h3>
                   <p className={`mt-3 max-w-2xl text-sm leading-relaxed ${muted}`}>{result.summary}</p>
                 </div>
@@ -255,6 +328,12 @@ export default function ResumeAnalyzer({ dark, onClose }) {
                   <div className="font-display text-4xl font-700 text-indigo-400 mt-1">{result.matchScore}%</div>
                 </div>
               </div>
+
+              {saveError && (
+                <div className="mb-6 px-4 py-3 rounded-xl border border-amber-500/30 bg-amber-500/10 text-sm text-amber-300" role="alert">
+                  {saveError}
+                </div>
+              )}
 
               {result.analysisSource === "local" && (
                 <div className="mb-6 px-4 py-3 rounded-xl border border-sky-500/25 bg-sky-500/8 text-sm text-sky-300">
@@ -318,9 +397,9 @@ export default function ResumeAnalyzer({ dark, onClose }) {
                 <section className={`rounded-2xl border p-5 ${subtle}`}>
                   <div className="font-mono text-[10px] tracking-widest text-emerald-400 mb-4">SKILLS DETECTED</div>
                   <div className="flex flex-wrap gap-2">
-                    {result.strengths.length ? result.strengths.map((skill) => (
-                      <span key={skill.name} className="px-3 py-1.5 rounded-lg border border-emerald-500/25 bg-emerald-500/10 text-emerald-400 text-xs">{skill.name}</span>
-                    )) : <span className={`text-sm ${muted}`}>No core role skills were confidently detected.</span>}
+                    {result.detectedSkills?.length ? result.detectedSkills.map((skill) => (
+                      <span key={skill} className="px-3 py-1.5 rounded-lg border border-emerald-500/25 bg-emerald-500/10 text-emerald-400 text-xs">{skill}</span>
+                    )) : <span className={`text-sm ${muted}`}>No recognized skills were found in the resume.</span>}
                   </div>
                 </section>
                 <section className={`rounded-2xl border p-5 ${subtle}`}>
@@ -361,8 +440,10 @@ export default function ResumeAnalyzer({ dark, onClose }) {
               </section>
 
               <div className={`mt-8 pt-6 border-t flex flex-wrap justify-between gap-3 ${dark ? "border-[#1e2a4a]" : "border-[#e4e7ef]"}`}>
-                <button onClick={() => { setStage("upload"); setResult(null); setFile(null); }} className={`px-5 py-2.5 rounded-lg border text-sm transition-colors ${dark ? "border-[#2a3858] hover:bg-white/5" : "border-[#d7dce8] hover:bg-slate-50"}`}>Analyze another resume</button>
-                <button onClick={onClose} className="px-5 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium transition-colors">Finish</button>
+                <button onClick={() => { setStage("upload"); setResult(null); setFile(null); setSavedToAccount(false); setSaveError(""); }} className={`px-5 py-2.5 rounded-lg border text-sm transition-colors ${dark ? "border-[#2a3858] hover:bg-white/5" : "border-[#d7dce8] hover:bg-slate-50"}`}>Analyze another resume</button>
+                <button onClick={onClose} className="px-5 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium transition-colors">
+                  {onAnalysisComplete ? "View on Dashboard" : "Finish"}
+                </button>
               </div>
             </div>
           )}

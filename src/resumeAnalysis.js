@@ -1,3 +1,5 @@
+import { getSupabaseAccessToken } from "./data/cloudStore.js";
+
 export const TARGET_ROLES = [
   "Full Stack Engineer",
   "Data Scientist",
@@ -91,7 +93,7 @@ const ROLE_PROFILES = {
 const SKILL_CATALOG = [
   ["JavaScript", ["javascript", "es6"], "high"],
   ["TypeScript", ["typescript"], "high"],
-  ["React", ["react"], "high"],
+  ["React", ["react", "react.js", "reactjs"], "high"],
   ["React Native", ["react native"], "medium"],
   ["Next.js", ["next.js", "nextjs"], "medium"],
   ["Node.js", ["node.js", "nodejs"], "high"],
@@ -179,6 +181,17 @@ const SKILL_CATALOG = [
   ["Leadership", ["leadership", "team leadership"], "medium"],
 ];
 
+const RESUME_SKILL_CATALOG = (() => {
+  const skillsByName = new Map();
+  for (const [name, aliases, priority] of [
+    ...SKILL_CATALOG,
+    ...Object.values(ROLE_PROFILES).flatMap((profile) => profile.skills),
+  ]) {
+    if (!skillsByName.has(name)) skillsByName.set(name, { name, aliases, priority });
+  }
+  return Array.from(skillsByName.values());
+})();
+
 const LEARNING_GUIDES = {
   JavaScript: ["Modern JavaScript fundamentals", "Build an interactive browser app"],
   React: ["Components, hooks, and state", "Build and deploy a production dashboard"],
@@ -211,6 +224,40 @@ function findSkillAlias(text, aliases) {
     const escapedAlias = alias.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     return new RegExp(`(^|[^a-z0-9])${escapedAlias}($|[^a-z0-9])`).test(text);
   });
+}
+
+function normalizeSkillName(name) {
+  return String(name || "").trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+export function extractResumeSkills(resumeText) {
+  const text = normalize(String(resumeText || ""));
+  return RESUME_SKILL_CATALOG
+    .filter((skill) => findSkillAlias(text, skill.aliases))
+    .map((skill) => skill.name);
+}
+
+export function calculateRoleMatchScore(detectedSkills, targetRole) {
+  const normalizedRole = normalizeSkillName(targetRole);
+  const profile = ROLE_PROFILES[targetRole] || Object.entries(ROLE_PROFILES).find(
+    ([role, candidate]) =>
+      normalizeSkillName(role) === normalizedRole ||
+      candidate.signals.some((signal) => normalizedRole.includes(signal)),
+  )?.[1];
+  if (!profile) return null;
+
+  const detected = new Set((Array.isArray(detectedSkills) ? detectedSkills : []).map(normalizeSkillName));
+  const matchedCount = profile.skills.filter(([name, aliases]) => {
+    if (detected.has(normalizeSkillName(name))) return true;
+    return RESUME_SKILL_CATALOG.some(
+      (skill) =>
+        detected.has(normalizeSkillName(skill.name)) &&
+        skill.aliases.some((alias) =>
+          aliases.some((roleAlias) => normalizeSkillName(roleAlias) === normalizeSkillName(alias)),
+        ),
+    );
+  }).length;
+  return Math.round((matchedCount / profile.skills.length) * 100);
 }
 
 function inferRole(text, requestedRole) {
@@ -252,6 +299,14 @@ function roadmapFor(gaps) {
   });
 }
 
+export function buildLearningRoadmap(gaps) {
+  const normalizedGaps = (Array.isArray(gaps) ? gaps : [])
+    .map((gap) => (typeof gap === "string" ? { name: gap } : gap))
+    .filter((gap) => gap && typeof gap.name === "string" && gap.name.trim());
+
+  return roadmapFor(normalizedGaps);
+}
+
 export async function extractResumeText(file) {
   const extension = file.name.split(".").pop()?.toLowerCase();
 
@@ -286,18 +341,21 @@ export function analyzeResumeLocally(resumeText, requestedRole) {
   const text = normalize(resumeText);
   const targetRole = inferRole(text, requestedRole);
   const profile = ROLE_PROFILES[targetRole];
+  const detectedSkills = extractResumeSkills(resumeText);
+  const detectedSkillSet = new Set(detectedSkills.map(normalizeSkillName));
   const skillAssessment = profile.skills.map(([name, aliases, priority]) => ({
     name,
     priority,
-    found: includesAlias(text, aliases),
+    found: detectedSkillSet.has(normalizeSkillName(name)),
   }));
   const strengths = skillAssessment.filter((skill) => skill.found);
   const gaps = skillAssessment.filter((skill) => !skill.found);
-  const matchScore = Math.round((strengths.length / skillAssessment.length) * 100);
+  const matchScore = calculateRoleMatchScore(detectedSkills, targetRole);
 
   return {
     targetRole,
     matchScore,
+    detectedSkills,
     summary: `Your resume demonstrates ${strengths.length} of ${skillAssessment.length} core skills expected for a ${targetRole}. Focus first on the high-priority gaps below, then prove them through one integrated project.`,
     strengths,
     gaps,
@@ -352,13 +410,24 @@ export async function analyzeResume(resumeText, requestedRole, fileName) {
   const endpoint = import.meta.env.VITE_RESUME_ANALYZER_URL;
   if (!endpoint) return analyzeResumeLocally(resumeText, requestedRole);
 
+  const detectedSkills = extractResumeSkills(resumeText);
+  let accessToken = null;
+  try {
+    accessToken = await getSupabaseAccessToken();
+  } catch (error) {
+    console.warn("Could not retrieve the Supabase session for resume analysis.", error);
+  }
+  const anonymousKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
   const response = await fetch(endpoint, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      ...(import.meta.env.VITE_SUPABASE_ANON_KEY && { Authorization: `Bearer ${import.meta.env.VITE_SUPABASE_ANON_KEY}` }),
+      ...(anonymousKey && {
+        apikey: anonymousKey,
+        Authorization: `Bearer ${accessToken || anonymousKey}`,
+      }),
     },
-    body: JSON.stringify({ resumeText, requestedRole: requestedRole || null, fileName }),
+    body: JSON.stringify({ resumeText, requestedRole: requestedRole || null, fileName, detectedSkills }),
   });
 
   if (!response.ok) {
@@ -367,5 +436,12 @@ export async function analyzeResume(resumeText, requestedRole, fileName) {
   }
   const analysis = await response.json();
   if (!isValidAnalysis(analysis)) throw new Error("The AI service returned an invalid analysis.");
-  return { ...analysis, analysisSource: "llm" };
+  const roleMatchScore = calculateRoleMatchScore(detectedSkills, analysis.targetRole);
+  return {
+    ...analysis,
+    matchScore: roleMatchScore ?? analysis.matchScore,
+    detectedSkills,
+    analysisSource: "llm",
+  };
 }
+

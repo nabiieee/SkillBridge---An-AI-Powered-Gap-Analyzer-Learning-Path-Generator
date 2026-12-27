@@ -1,5 +1,17 @@
 import { useState, useEffect } from "react";
 import ResumeAnalyzer from "./ResumeAnalyzer.jsx";
+import { RouterProvider, Link, useRouter } from "./router.jsx";
+import { clearSession, ensureStoreInitialized, getSession, subscribeStore } from "./data/store.js";
+import {
+  fetchSupabaseUserData,
+  saveSupabaseUserData,
+  supabaseConfigured,
+} from "./data/cloudStore.js";
+import UserSignUp from "./pages/UserSignUp.jsx";
+import UserLogin from "./pages/UserLogin.jsx";
+import UserDashboard from "./pages/UserDashboard.jsx";
+import AdminLogin from "./pages/AdminLogin.jsx";
+import AdminDashboard from "./pages/AdminDashboard.jsx";
 
 const NAV_LINKS = ["How It Works", "Features", "Learning Path", "For Who", "FAQ"];
 
@@ -12,7 +24,7 @@ const STEPS = [
       </svg>
     ),
     title: "Upload Your Resume",
-    desc: "Drag and drop your CV or resume. Our NLP engine extracts skills, experience, and education automatically — no manual tagging needed.",
+    desc: "Choose a PDF, DOCX, or text resume. SkillBridge extracts its text in your browser before analysis.",
     tag: "NLP Extraction",
     color: "#6366f1",
   },
@@ -23,9 +35,9 @@ const STEPS = [
         <path strokeLinecap="round" strokeLinejoin="round" d="M9.75 3.104v5.714a2.25 2.25 0 0 1-.659 1.591L5 14.5M9.75 3.104c-.251.023-.501.05-.75.082m.75-.082a24.301 24.301 0 0 1 4.5 0m0 0v5.714c0 .597.237 1.17.659 1.591L19.8 15.3M14.25 3.104c.251.023.501.05.75.082M19.8 15.3l-1.57.393A9.065 9.065 0 0 1 12 15a9.065 9.065 0 0 0-6.23-.693L5 14.5m14.8.8 1.402 1.402c1.232 1.232.65 3.318-1.067 3.611A48.309 48.309 0 0 1 12 21c-2.773 0-5.491-.235-8.135-.687-1.718-.293-2.3-2.379-1.067-3.61L5 14.5" />
       </svg>
     ),
-    title: "Take Skill Assessments",
-    desc: "Complete adaptive quizzes tailored to your target role. The AI dynamically adjusts difficulty based on your responses to pinpoint exact gaps.",
-    tag: "Adaptive AI",
+    title: "Compare Role Skills",
+    desc: "Choose a target role or let the analysis infer one from your resume, then review the skills it identifies.",
+    tag: "Role Matching",
     color: "#0ea5e9",
   },
   {
@@ -36,7 +48,7 @@ const STEPS = [
       </svg>
     ),
     title: "View Your Skill Gap Report",
-    desc: "Get a detailed breakdown of strengths, gaps, and priority areas. Scored against industry benchmarks for your target role and seniority level.",
+    desc: "Review the match score, strengths, missing skills, and summary returned by the analysis.",
     tag: "Gap Analysis",
     color: "#10b981",
   },
@@ -48,91 +60,51 @@ const STEPS = [
       </svg>
     ),
     title: "Follow Your Learning Path",
-    desc: "Receive an ordered roadmap of curated resources — videos, articles, exercises, and projects — that adapts as you progress and improve.",
+    desc: "Get a learning roadmap generated from the analysis result.",
     tag: "Adaptive Path",
     color: "#f59e0b",
   },
 ];
 
 const FEATURES = [
-  { icon: "⚡", title: "Resume Parsing & NLP", desc: "Advanced NLP models extract and categorize 200+ skill types from any resume format. Instant structured skill profile." },
-  { icon: "🧠", title: "AI Gap Detection", desc: "Benchmarked against thousands of job descriptions and industry standards. Pinpoints exact missing skills with confidence scores." },
-  { icon: "🗺️", title: "Dynamic Learning Paths", desc: "Ordered sequences of resources — not just a list. Prerequisites respected, difficulty ramped, time estimates included." },
-  { icon: "📈", title: "Progress Tracking", desc: "The path re-routes as you learn. Complete a module and the next recommendations update to reflect what you now know." },
-  { icon: "🎯", title: "Role-Based Targeting", desc: "Select your target role — Full Stack Engineer, Data Scientist, Product Manager — and get gap analysis benchmarked to that role." },
-  { icon: "📚", title: "Curated Resource Library", desc: "Access hand-vetted tutorials, research papers, video courses, and coding exercises ranked by community effectiveness scores." },
-];
-
-const SKILLS_DATA = [
-  { name: "Machine Learning", current: 35, target: 85, priority: "HIGH" },
-  { name: "React & TypeScript", current: 72, target: 90, priority: "MED" },
-  { name: "System Design", current: 20, target: 80, priority: "HIGH" },
-  { name: "Python", current: 68, target: 85, priority: "MED" },
-  { name: "SQL & Databases", current: 55, target: 75, priority: "LOW" },
-  { name: "Cloud (AWS/GCP)", current: 15, target: 70, priority: "HIGH" },
-];
-
-const PATH_RESOURCES = [
-  { week: "Week 1–2", title: "ML Fundamentals", type: "Course", provider: "Coursera", time: "12h", done: true },
-  { week: "Week 3–4", title: "Supervised Learning Deep Dive", type: "Course", provider: "fast.ai", time: "10h", done: true },
-  { week: "Week 5–6", title: "Neural Networks & Deep Learning", type: "Video", provider: "3Blue1Brown", time: "8h", done: false },
-  { week: "Week 7–8", title: "Build Your First ML Pipeline", type: "Project", provider: "SkillBridge Lab", time: "15h", done: false },
-  { week: "Week 9–10", title: "System Design Primer", type: "Article", provider: "Grokking", time: "6h", done: false },
+  { icon: "⚡", title: "Resume Parsing", desc: "Extract text from PDF, DOCX, and plain-text resumes in the browser." },
+  { icon: "🧠", title: "AI Gap Analysis", desc: "Compare extracted resume content with the requested or inferred target role." },
+  { icon: "🗺️", title: "Learning Roadmap", desc: "Review phases and suggested actions returned by the resume analysis." },
+  { icon: "📈", title: "Progress Tracking", desc: "Track completed roadmap actions in your dashboard." },
+  { icon: "🎯", title: "Role Selection", desc: "Choose a supported target role or have one inferred from the resume." },
+  { icon: "📚", title: "Interview Preparation", desc: "Practice questions connected to your analysis and identified skill gaps." },
 ];
 
 const AUDIENCES = [
-  { label: "Students", icon: "🎓", desc: "Final-year students prepping for placements. Bridge the gap between academics and industry expectations in weeks, not months.", stat: "3.2× faster job readiness" },
-  { label: "Professionals", icon: "💼", desc: "Working professionals targeting a role change or promotion. Identify exactly what to learn — nothing more, nothing less.", stat: "40% less study time" },
-  { label: "Lifelong Learners", icon: "🌱", desc: "Self-driven learners who want structure without rigidity. Your personalized path grows with you at your own pace.", stat: "Fully self-paced" },
+  { label: "Students", icon: "🎓", desc: "Prepare for placements by comparing the skills in your resume with a target role." },
+  { label: "Professionals", icon: "💼", desc: "Identify skills to focus on when exploring a role change or promotion." },
+  { label: "Lifelong Learners", icon: "🌱", desc: "Use a skill-gap report to add structure to your self-paced learning." },
 ];
 
 const FAQS = [
-  { q: "How accurate is the AI gap analysis?", a: "Our models are trained on 50,000+ job descriptions and validated against real hiring outcomes. Gap detection accuracy sits at 89% precision against expert-reviewed benchmarks." },
-  { q: "What resume formats are supported?", a: "PDF, DOCX, and plain text. Our NLP parser handles structured and unstructured formats including academic CVs, creative portfolios, and LinkedIn exports." },
-  { q: "How does the learning path adapt over time?", a: "After each completed resource, you're prompted for a micro-assessment. The system re-scores your skill levels and re-prioritizes upcoming resources accordingly." },
-  { q: "Are the learning resources free?", a: "Many resources link to free content (YouTube, open-source courses, documentation). Premium resources are clearly marked. SkillBridge curates the path; content providers set their own pricing." },
-  { q: "Can I target multiple roles at once?", a: "Yes — you can maintain parallel paths. We surface shared prerequisites to minimize redundant learning across paths." },
+  { q: "How accurate is the AI gap analysis?", a: "The report is an AI-generated estimate based on text extracted from your resume. Review the suggested skills and roadmap before using them to guide your learning." },
+  { q: "What resume formats are supported?", a: "PDF, DOCX, and plain text." },
+  { q: "How is my learning path created?", a: "The configured analysis service returns a roadmap based on the resume and target role." },
+  { q: "Are the learning resources free?", a: "The roadmap suggests learning actions. Any third-party resources you choose to use may have their own pricing." },
+  { q: "Can I target multiple roles at once?", a: "Run separate analyses for the target roles you want to compare." },
 ];
 
-const PRIORITY_COLORS = {
-  HIGH: "text-red-500 bg-red-500/10 border-red-500/30",
-  MED: "text-amber-500 bg-amber-500/10 border-amber-500/30",
-  LOW: "text-emerald-500 bg-emerald-500/10 border-emerald-500/30",
-};
-
-const TYPE_COLORS = {
-  Course: "text-indigo-500 bg-indigo-500/10 border-indigo-500/30",
-  Video: "text-sky-500 bg-sky-500/10 border-sky-500/30",
-  Article: "text-violet-500 bg-violet-500/10 border-violet-500/30",
-  Project: "text-emerald-500 bg-emerald-500/10 border-emerald-500/30",
-};
-
-function PriorityBadge({ level }) {
-  return (
-    <span className={`font-mono text-[10px] px-1.5 py-0.5 rounded border ${PRIORITY_COLORS[level]}`}>
-      {level}
-    </span>
-  );
-}
-
-function ResourceTypeBadge({ type }) {
-  return (
-    <span className={`font-mono text-[10px] px-1.5 py-0.5 rounded border ${TYPE_COLORS[type]}`}>
-      {type}
-    </span>
-  );
-}
-
-export default function App() {
-  const [dark, setDark] = useState(true);
-  const [activeTab, setActiveTab] = useState(0);
+function HomePage({ dark, setDark }) {
   const [openFaq, setOpenFaq] = useState(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [analyzerOpen, setAnalyzerOpen] = useState(false);
+  const [session, setSession] = useState(() => getSession());
 
   useEffect(() => {
-    document.documentElement.classList.toggle("light-mode", !dark);
-  }, [dark]);
+    setSession(getSession());
+    return subscribeStore(() => setSession(getSession()));
+  }, []);
+
+  function handleLogout() {
+    clearSession();
+    setSession(null);
+    setMobileMenuOpen(false);
+  }
 
   const t = dark
     ? {
@@ -200,12 +172,6 @@ export default function App() {
         divider: "bg-slate-200",
       };
 
-  const filteredSkills = SKILLS_DATA.filter((s) => {
-    if (activeTab === 0) return s.priority === "HIGH" || s.priority === "MED";
-    if (activeTab === 1) return s.current > 60;
-    return true;
-  });
-
   return (
     <div className={`min-h-screen font-body transition-colors duration-300 ${t.page}`}>
 
@@ -241,12 +207,51 @@ export default function App() {
               </span>
             </button>
             <div className={`w-px h-4 ${t.divider}`} />
-            {/*
-            <button className={`text-sm transition-colors px-3 py-2 ${t.navLink}`}>Sign In</button>
-            <button className="text-sm bg-indigo-600 hover:bg-indigo-500 text-white px-5 py-2 rounded-lg font-medium transition-colors">
-              Get Started Free
-            </button>
-            */}
+            {session?.role === "user" ? (
+              <>
+                <Link
+                  to="/user/dashboard"
+                  className="text-sm bg-indigo-600 hover:bg-indigo-500 text-white px-5 py-2 rounded-lg font-medium transition-colors"
+                >
+                  Dashboard
+                </Link>
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className={`text-sm transition-colors px-3 py-2 ${t.navLink}`}
+                >
+                  Logout
+                </button>
+              </>
+            ) : session?.role === "admin" ? (
+              <>
+                <Link
+                  to="/admin/dashboard"
+                  className="text-sm bg-indigo-600 hover:bg-indigo-500 text-white px-5 py-2 rounded-lg font-medium transition-colors"
+                >
+                  Admin Dashboard
+                </Link>
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className={`text-sm transition-colors px-3 py-2 ${t.navLink}`}
+                >
+                  Logout
+                </button>
+              </>
+            ) : (
+              <>
+                <Link to="/login" className={`text-sm transition-colors px-3 py-2 ${t.navLink}`}>
+                  Login
+                </Link>
+                <Link
+                  to="/signup"
+                  className="text-sm bg-indigo-600 hover:bg-indigo-500 text-white px-5 py-2 rounded-lg font-medium transition-colors"
+                >
+                  Sign Up
+                </Link>
+              </>
+            )}
           </div>
 
           <div className="md:hidden flex items-center gap-3">
@@ -276,11 +281,58 @@ export default function App() {
                 {link}
               </a>
             ))}
-            {/*
-            <button className="w-full text-sm bg-indigo-600 hover:bg-indigo-500 text-white px-5 py-2.5 rounded-lg font-medium transition-colors mt-2">
-              Get Started Free
-            </button>
-            */}
+            {session?.role === "user" ? (
+              <div className="flex flex-col gap-2 pt-2">
+                <Link
+                  to="/user/dashboard"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="w-full text-center text-sm bg-indigo-600 hover:bg-indigo-500 text-white px-5 py-2.5 rounded-lg font-medium transition-colors"
+                >
+                  Dashboard
+                </Link>
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className={`w-full text-sm border px-5 py-2.5 rounded-lg font-medium transition-colors ${t.outlineBtn}`}
+                >
+                  Logout
+                </button>
+              </div>
+            ) : session?.role === "admin" ? (
+              <div className="flex flex-col gap-2 pt-2">
+                <Link
+                  to="/admin/dashboard"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="w-full text-center text-sm bg-indigo-600 hover:bg-indigo-500 text-white px-5 py-2.5 rounded-lg font-medium transition-colors"
+                >
+                  Admin Dashboard
+                </Link>
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className={`w-full text-sm border px-5 py-2.5 rounded-lg font-medium transition-colors ${t.outlineBtn}`}
+                >
+                  Logout
+                </button>
+              </div>
+            ) : (
+              <div className="flex flex-col gap-2 pt-2">
+                <Link
+                  to="/login"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className={`w-full text-center text-sm border px-5 py-2.5 rounded-lg font-medium transition-colors ${t.outlineBtn}`}
+                >
+                  Login
+                </Link>
+                <Link
+                  to="/signup"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="w-full text-center text-sm bg-indigo-600 hover:bg-indigo-500 text-white px-5 py-2.5 rounded-lg font-medium transition-colors"
+                >
+                  Sign Up
+                </Link>
+              </div>
+            )}
           </div>
         )}
       </nav>
@@ -313,67 +365,82 @@ export default function App() {
                 <button onClick={() => setAnalyzerOpen(true)} className="bg-indigo-600 hover:bg-indigo-500 text-white px-6 py-3 rounded-lg font-display font-600 text-base transition-all glow-primary hover:scale-[1.02]">
                   Analyze My Skills →
                 </button>
-                <button className={`border px-6 py-3 rounded-lg font-display font-500 text-base transition-colors ${t.outlineBtn}`}>
-                  See Demo
-                </button>
-              </div>
-
-              <div className="flex items-center gap-6 text-sm">
-                {[["10,000+", "learners analyzed"], ["92%", "gap accuracy"], ["3.2×", "faster readiness"]].map(([val, label]) => (
-                  <div key={label}>
-                    <div className={`font-display font-700 text-xl ${t.heading}`}>{val}</div>
-                    <div className={`text-xs ${t.muted}`}>{label}</div>
-                  </div>
-                ))}
+                <a href="#how-it-works" className={`border px-6 py-3 rounded-lg font-display font-500 text-base transition-colors ${t.outlineBtn}`}>
+                  How It Works
+                </a>
               </div>
             </div>
 
-            {/* Hero card */}
-            <div className="relative animate-float">
-              <div className={`rounded-2xl border p-6 glow-accent transition-colors duration-300 ${t.card}`}>
-                <div className="flex items-center justify-between mb-5">
-                  <div>
-                    <div className={`font-mono text-[10px] mb-0.5 ${t.muted}`}>SKILL GAP REPORT</div>
-                    <div className={`font-display font-600 text-sm ${t.heading}`}>Priya Sharma — ML Engineer</div>
-                  </div>
-                  <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/30">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                    <span className="font-mono text-[10px] text-emerald-500">LIVE</span>
-                  </div>
+            <div className={`rounded-2xl p-5 shadow-2xl shadow-indigo-500/10 sm:p-6 ${dark ? "bg-[#0f1628]/95" : "bg-white/90"}`}>
+              <div className={`flex flex-wrap items-start justify-between gap-3 border-b pb-4 ${dark ? "border-[#1e2a4a]" : "border-slate-200/70"}`}>
+                <div>
+                  <div className="font-mono text-[10px] tracking-[0.2em] text-slate-400">SKILL GAP REPORT</div>
+                  <h2 className={`mt-1.5 font-display text-lg font-700 sm:text-xl ${t.heading}`}>
+                    Priya Sharma — ML Engineer
+                  </h2>
                 </div>
-
-                <div className="space-y-3">
-                  {SKILLS_DATA.map((skill) => (
-                    <div key={skill.name}>
-                      <div className="flex items-center justify-between mb-1">
-                        <span className={`text-xs ${t.body}`}>{skill.name}</span>
-                        <div className="flex items-center gap-2">
-                          <PriorityBadge level={skill.priority} />
-                          <span className={`font-mono text-[10px] ${t.muted}`}>{skill.current}%→{skill.target}%</span>
-                        </div>
-                      </div>
-                      <div className={`relative h-1.5 rounded-full ${t.skillBar}`}>
-                        <div className="progress-bar h-full rounded-full" style={{ width: `${skill.current}%` }} />
-                        <div className="absolute top-0 h-full w-0.5 bg-slate-400/40 rounded" style={{ left: `${skill.target}%` }} />
-                      </div>
-                    </div>
-                  ))}
-                </div>
-
-                <div className={`mt-5 pt-4 border-t flex items-center justify-between ${t.border}`}>
-                  <span className={`font-mono text-[10px] ${t.muted}`}>3 HIGH priority gaps detected</span>
-                  <button className="font-mono text-[10px] text-indigo-500 hover:text-indigo-400 transition-colors">
-                    Generate Path →
-                  </button>
-                </div>
+                <span className={`inline-flex items-center gap-2 rounded-full bg-amber-400/10 px-3 py-1.5 font-mono text-[10px] font-semibold tracking-widest ${dark ? "text-amber-300" : "text-amber-600"}`}>
+                  <span className="h-2 w-2 rounded-full bg-amber-400" />
+                  DEMO
+                </span>
               </div>
 
-              <div className={`absolute -bottom-4 -left-4 border rounded-xl px-4 py-2.5 flex items-center gap-2.5 shadow-xl transition-colors duration-300 ${t.card}`}>
-                <span className="text-xl">🧠</span>
-                <div>
-                  <div className={`font-mono text-[10px] ${t.muted}`}>AI INSIGHT</div>
-                  <div className={`text-xs font-medium ${t.heading}`}>System Design: top gap for SDE-2</div>
+              <div className="space-y-4 py-5">
+                {[
+                  { name: "Machine Learning", level: "HIGH", current: 35, target: 85 },
+                  { name: "React & TypeScript", level: "MED", current: 72, target: 90 },
+                  { name: "System Design", level: "HIGH", current: 20, target: 80 },
+                  { name: "Python", level: "MED", current: 68, target: 85 },
+                  { name: "SQL & Databases", level: "LOW", current: 55, target: 75 },
+                  { name: "Cloud (AWS/GCP)", level: "HIGH", current: 15, target: 70 },
+                ].map((skill) => (
+                  <div key={skill.name}>
+                    <div className="mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <span className={`min-w-0 flex-1 text-xs font-medium sm:text-sm ${t.skillText}`}>{skill.name}</span>
+                      <span className={`rounded px-1.5 py-0.5 font-mono text-[9px] font-bold tracking-wider ${
+                        skill.level === "HIGH"
+                          ? "bg-rose-500/10 text-rose-500"
+                          : skill.level === "MED"
+                            ? `bg-amber-500/10 ${dark ? "text-amber-300" : "text-amber-600"}`
+                            : `bg-emerald-500/10 ${dark ? "text-emerald-300" : "text-emerald-600"}`
+                      }`}>
+                        {skill.level}
+                      </span>
+                      <span className={`w-[4.5rem] text-right font-mono text-[10px] ${t.muted}`}>
+                        {skill.current}%→{skill.target}%
+                      </span>
+                    </div>
+                    <div className={`relative h-2 overflow-hidden rounded-full ${t.skillBar}`}>
+                      <div
+                        className="absolute inset-y-0 left-0 rounded-full bg-gradient-to-r from-indigo-500 to-sky-400"
+                        style={{ width: `${skill.current}%` }}
+                      />
+                      <div
+                        className="absolute inset-y-0 w-0.5 bg-slate-500/50"
+                        style={{ left: `${skill.target}%` }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className={`flex flex-col gap-3 border-t pt-4 sm:flex-row sm:items-center sm:justify-between ${dark ? "border-[#1e2a4a]" : "border-slate-200/70"}`}>
+                <div className={`flex items-start gap-2.5 rounded-xl px-3 py-2.5 ${t.aiBox}`}>
+                  <span aria-hidden="true" className="text-lg">🧠</span>
+                  <div>
+                    <div className="font-mono text-[9px] tracking-[0.2em] text-indigo-400">AI INSIGHT</div>
+                    <p className={`mt-0.5 text-xs font-semibold ${t.heading}`}>
+                      System Design: top gap for SDE-2
+                    </p>
+                  </div>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => setAnalyzerOpen(true)}
+                  className="shrink-0 self-end font-display text-xs font-semibold text-indigo-500 transition-colors hover:text-indigo-400 sm:self-auto"
+                >
+                  Generate Path →
+                </button>
               </div>
             </div>
           </div>
@@ -434,8 +501,8 @@ export default function App() {
                 Every component of SkillBridge is designed to minimize wasted learning time and
                 maximize skill acquisition velocity.
               </p>
-              <button className="bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/30 text-sky-600 px-5 py-2.5 rounded-lg text-sm font-medium transition-colors">
-                Explore All Features →
+              <button onClick={() => setAnalyzerOpen(true)} className="bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/30 text-sky-600 px-5 py-2.5 rounded-lg text-sm font-medium transition-colors">
+                Analyze a Resume →
               </button>
             </div>
 
@@ -454,119 +521,17 @@ export default function App() {
 
       {/* LEARNING PATH */}
       <section id="learning-path" className={`py-24 px-6 border-t transition-colors duration-300 ${t.border}`}>
-        <div className="max-w-7xl mx-auto">
-          <div className="text-center mb-16">
-            <div className="font-mono text-xs text-emerald-500 mb-3 tracking-widest">LEARNING PATH</div>
-            <h2 className={`font-display text-4xl font-700 tracking-tight mb-4 ${t.heading}`}>
-              Your Personalized Roadmap
-            </h2>
-            <p className={`max-w-xl mx-auto ${t.body}`}>
-              See how SkillBridge organizes your learning sequence. Each resource is ordered by prerequisite dependency, not just topic.
-            </p>
-          </div>
-
-          <div className="grid lg:grid-cols-[1fr_1.4fr] gap-10">
-            <div className={`rounded-xl border p-6 transition-colors duration-300 ${t.card}`}>
-              <div className="flex items-center justify-between mb-5">
-                <div className={`font-display font-600 text-sm ${t.heading}`}>Skill Gap Analysis</div>
-                <div className="flex gap-2">
-                  {["Gaps", "Strengths", "All"].map((tab, i) => (
-                    <button key={tab} onClick={() => setActiveTab(i)}
-                      className={`font-mono text-[10px] px-2.5 py-1 rounded border transition-colors ${
-                        activeTab === i
-                          ? "border-indigo-500/50 bg-indigo-500/15 text-indigo-500"
-                          : t.tabInactive
-                      }`}>
-                      {tab}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="space-y-4">
-                {filteredSkills.map((skill) => (
-                  <div key={skill.name}>
-                    <div className="flex items-center justify-between mb-1.5">
-                      <span className={`text-sm ${t.skillText}`}>{skill.name}</span>
-                      <div className="flex items-center gap-2">
-                        <PriorityBadge level={skill.priority} />
-                        <span className={`font-mono text-[10px] ${t.muted}`}>{skill.current}%</span>
-                      </div>
-                    </div>
-                    <div className={`relative h-2 rounded-full ${t.skillBarInner}`}>
-                      <div className="progress-bar h-full rounded-full" style={{ width: `${skill.current}%` }} />
-                      <div className="absolute top-1/2 -translate-y-1/2 w-1 h-3 rounded bg-slate-400/30"
-                        style={{ left: `${skill.target}%` }} title={`Target: ${skill.target}%`} />
-                    </div>
-                    <div className="flex justify-between mt-0.5">
-                      <span className={`font-mono text-[9px] ${t.dimmed}`}>current</span>
-                      <span className={`font-mono text-[9px] ${t.dimmed}`}>target ({skill.target}%)</span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              <div className={`mt-6 p-3 rounded-lg ${t.aiBox}`}>
-                <div className="font-mono text-[10px] text-indigo-500 mb-1">AI RECOMMENDATION</div>
-                <p className={`text-xs ${t.body}`}>
-                  Prioritize Machine Learning and System Design. These are the top differentiators
-                  for ML Engineer roles at FAANG-tier companies.
-                </p>
-              </div>
-            </div>
-
-            <div className={`rounded-xl border p-6 transition-colors duration-300 ${t.card}`}>
-              <div className="flex items-center justify-between mb-5">
-                <div className={`font-display font-600 text-sm ${t.heading}`}>Generated Learning Path</div>
-                <div className={`font-mono text-[10px] ${t.muted}`}>Est. 10 weeks · 51h total</div>
-              </div>
-
-              <div className="space-y-3">
-                {PATH_RESOURCES.map((r, i) => (
-                  <div key={i} className={`relative flex gap-4 p-4 rounded-lg border transition-colors ${r.done ? t.resourceDone : t.resourcePending}`}>
-                    <div className="flex-shrink-0 flex flex-col items-center pt-0.5">
-                      <div className={`w-5 h-5 rounded-full border-2 flex items-center justify-center ${
-                        r.done ? "border-emerald-500 bg-emerald-500" : "border-slate-300 bg-transparent"
-                      }`}>
-                        {r.done && (
-                          <svg viewBox="0 0 12 12" fill="none" className="w-3 h-3">
-                            <path d="M2 6l3 3 5-5" stroke="white" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" />
-                          </svg>
-                        )}
-                      </div>
-                      {i < PATH_RESOURCES.length - 1 && (
-                        <div className={`w-px flex-1 mt-1 min-h-4 ${r.done ? "bg-emerald-500/30" : t.resourceConnector}`} />
-                      )}
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <div className={`font-mono text-[9px] mb-0.5 ${t.muted}`}>{r.week}</div>
-                          <div className={`text-sm font-medium ${r.done ? "text-emerald-600" : t.heading}`}>{r.title}</div>
-                        </div>
-                        <ResourceTypeBadge type={r.type} />
-                      </div>
-                      <div className="flex items-center gap-3 mt-1.5">
-                        <span className={`font-mono text-[10px] ${t.muted}`}>{r.provider}</span>
-                        <span className={`font-mono text-[10px] ${t.dimmed}`}>·</span>
-                        <span className={`font-mono text-[10px] ${t.muted}`}>{r.time}</span>
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              <div className={`mt-4 pt-4 border-t ${t.border}`}>
-                <div className="flex items-center justify-between text-xs mb-2">
-                  <span className={t.muted}>Overall progress</span>
-                  <span className="font-mono text-emerald-500">40%</span>
-                </div>
-                <div className={`h-1.5 rounded-full ${t.skillBar}`}>
-                  <div className="progress-bar h-full rounded-full" style={{ width: "40%" }} />
-                </div>
-              </div>
-            </div>
-          </div>
+        <div className="max-w-3xl mx-auto text-center">
+          <div className="font-mono text-xs text-emerald-500 mb-3 tracking-widest">LEARNING PATH</div>
+          <h2 className={`font-display text-4xl font-700 tracking-tight mb-4 ${t.heading}`}>
+            Your Personalized Roadmap
+          </h2>
+          <p className={`max-w-xl mx-auto mb-7 ${t.body}`}>
+            Learning paths are generated from an individual resume analysis. Analyze your resume to view your recommendations here.
+          </p>
+          <button onClick={() => setAnalyzerOpen(true)} className="bg-indigo-600 hover:bg-indigo-500 text-white px-6 py-3 rounded-lg font-display font-600 text-base transition-all glow-primary">
+            Analyze a Resume
+          </button>
         </div>
       </section>
 
@@ -586,10 +551,7 @@ export default function App() {
               <div key={a.label} className={`rounded-xl border p-8 card-hover text-center transition-colors duration-300 ${t.card}`}>
                 <div className="text-5xl mb-5">{a.icon}</div>
                 <div className={`font-display font-700 text-xl mb-3 ${t.heading}`}>{a.label}</div>
-                <p className={`text-sm leading-relaxed mb-6 ${t.body}`}>{a.desc}</p>
-                <div className="inline-block px-4 py-2 rounded-full bg-amber-400/10 border border-amber-400/20">
-                  <span className="font-mono text-xs text-amber-600">{a.stat}</span>
-                </div>
+                <p className={`text-sm leading-relaxed ${t.body}`}>{a.desc}</p>
               </div>
             ))}
           </div>
@@ -652,19 +614,18 @@ export default function App() {
             <span className="gradient-text">Your Skill Gap?</span>
           </h2>
           <p className={`text-lg mb-10 max-w-lg mx-auto ${t.body}`}>
-            Upload your resume and get your personalized skill gap report in under 60 seconds.
-            No credit card required.
+            Submit a resume to generate a personalized skill-gap report.
           </p>
           <div className="flex flex-wrap justify-center gap-4 mb-12">
             <button onClick={() => setAnalyzerOpen(true)} className="bg-indigo-600 hover:bg-indigo-500 text-white px-8 py-4 rounded-xl font-display font-600 text-lg transition-all glow-primary hover:scale-[1.02]">
               Start Free Analysis
             </button>
-            <button className={`border px-8 py-4 rounded-xl font-display font-500 text-lg transition-colors ${t.outlineBtn}`}>
-              View Sample Report
-            </button>
+            <Link to="/signup" className={`border px-8 py-4 rounded-xl font-display font-500 text-lg transition-colors ${t.outlineBtn}`}>
+              Create an Account
+            </Link>
           </div>
           <div className="flex flex-wrap justify-center gap-6 text-sm">
-            {["Free to start", "No credit card", "Resume stays private", "Results in 60s"].map((item) => (
+            {["No resume file is stored", "Only analysis results are saved"].map((item) => (
               <div key={item} className={`flex items-center gap-1.5 ${t.muted}`}>
                 <svg viewBox="0 0 16 16" fill="none" className="w-3.5 h-3.5 text-emerald-500">
                   <path d="M3 8l3.5 3.5 6.5-7" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" />
@@ -691,11 +652,83 @@ export default function App() {
             {["Privacy", "Terms", "Contact", "GitHub"].map((link) => (
               <a key={link} href="#" className={`font-mono text-xs transition-colors ${t.muted} hover:text-indigo-500`}>{link}</a>
             ))}
+            <Link to="/admin/login" className={`font-mono text-xs transition-colors ${t.muted} hover:text-indigo-500`}>Admin</Link>
           </div>
           <div className={`font-mono text-[10px] ${t.footerText}`}>© 2025 SkillBridge · BE Final Year Project</div>
         </div>
       </footer>
       {analyzerOpen && <ResumeAnalyzer dark={dark} onClose={() => setAnalyzerOpen(false)} />}
     </div>
+  );
+}
+
+function AppRoutes({ dark, setDark }) {
+  const { path } = useRouter();
+
+  if (path === "/signup") return <UserSignUp dark={dark} setDark={setDark} />;
+  if (path === "/login") return <UserLogin dark={dark} setDark={setDark} />;
+  if (path === "/user/dashboard") return <UserDashboard dark={dark} setDark={setDark} />;
+  if (path === "/admin/login") return <AdminLogin dark={dark} setDark={setDark} />;
+  if (path === "/admin/dashboard") return <AdminDashboard dark={dark} setDark={setDark} />;
+  return <HomePage dark={dark} setDark={setDark} />;
+}
+
+export default function App() {
+  const [session, setSession] = useState(() => getSession());
+  const [themeReadyFor, setThemeReadyFor] = useState(
+    () => (!supabaseConfigured || !getSession()?.userId ? "local" : null),
+  );
+  const [dark, setDark] = useState(() => {
+    try {
+      return window.localStorage.getItem("skillbridge_theme") !== "light";
+    } catch {
+      return true;
+    }
+  });
+
+  useEffect(() => {
+    ensureStoreInitialized();
+    return subscribeStore(() => setSession(getSession()));
+  }, []);
+
+  useEffect(() => {
+    if (!supabaseConfigured || !session?.userId) {
+      setThemeReadyFor("local");
+      return;
+    }
+    let active = true;
+    setThemeReadyFor(null);
+    fetchSupabaseUserData(session.userId, "theme")
+      .then((theme) => {
+        if (active && (theme === "light" || theme === "dark")) setDark(theme === "dark");
+      })
+      .catch((error) => {
+        if (active) console.warn("Could not load the saved theme; using the browser preference.", error);
+      })
+      .finally(() => {
+        if (active) setThemeReadyFor(session.userId);
+      });
+    return () => {
+      active = false;
+    };
+  }, [session?.userId]);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle("light-mode", !dark);
+    if (supabaseConfigured && session?.userId && themeReadyFor !== session.userId) return;
+    if (supabaseConfigured && session?.userId) {
+      saveSupabaseUserData(session.userId, "theme", dark ? "dark" : "light").catch((error) => {
+        console.warn("Could not sync the saved theme; storing it in this browser temporarily.", error);
+        window.localStorage.setItem("skillbridge_theme", dark ? "dark" : "light");
+      });
+    } else {
+      window.localStorage.setItem("skillbridge_theme", dark ? "dark" : "light");
+    }
+  }, [dark, session?.userId, themeReadyFor]);
+
+  return (
+    <RouterProvider>
+      <AppRoutes dark={dark} setDark={setDark} />
+    </RouterProvider>
   );
 }
